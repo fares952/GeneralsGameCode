@@ -1,0 +1,14 @@
+name: Build Zero Hour Win7
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-zh:
+    uses: ./.github/workflows/reusable-build-mingw.yml
+    with:
+      game: "GeneralsMD"
+      preset: "mingw-w64-i686"
