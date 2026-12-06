@@ -28,17 +28,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $MINGW_PACKAGES
 
-      - name: Cache CMake Dependencies
-        id: cache-cmake-deps
-        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-        with:
-          path: build/${{ inputs.preset }}/_deps
-          key: cmake-deps-mingw-${{ inputs.preset }}-${{ hashFiles('CMakePresets.json','cmake/**/*.cmake','**/CMakeLists.txt') }}
-
-      - name: Configure ${{ inputs.game }} with CMake (${{ inputs.preset }})
+      - name: Configure ${{ inputs.game }} with CMake (Clean Release)
         run: |
-          cmake --preset ${{ inputs.preset }} \
+          cmake -B build-release -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-i686.cmake \
             -DCMAKE_BUILD_TYPE=Release \
+            -DRTS_BUILD_OPTION_DEBUG=OFF \
+            -DRTS_BUILD_OPTION_PROFILE=OFF \
+            -DRTS_DEBUG_LOGGING=OFF \
+            -DRTS_DEBUG_CRASHING=OFF \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" \
             -DRTS_BUILD_ZEROHOUR=${{ inputs.game == 'GeneralsMD' && 'ON' || 'OFF' }} \
             -DRTS_BUILD_GENERALS=${{ inputs.game == 'Generals' && 'ON' || 'OFF' }} \
             -DRTS_BUILD_CORE_TOOLS=OFF \
@@ -48,19 +48,19 @@ jobs:
             -DRTS_BUILD_GENERALS_EXTRAS=OFF \
             -DRTS_BUILD_ZEROHOUR_EXTRAS=OFF
 
-      - name: Build ${{ inputs.game }} (${{ inputs.preset }})
-        run: cmake --build build/${{ inputs.preset }} --config Release --target ${{ inputs.game == 'Generals' && 'g_generals' || 'z_generals' }} -j$(nproc)
+      - name: Build ${{ inputs.game }} (Release)
+        run: cmake --build build-release --target ${{ inputs.game == 'Generals' && 'g_generals' || 'z_generals' }} -j$(nproc)
 
       - name: Collect ${{ inputs.game }} Artifacts
         run: |
-          ARTIFACTS_DIR="build/${{ inputs.preset }}/${{ inputs.game }}/artifacts"
+          ARTIFACTS_DIR="build-release/${{ inputs.game }}/artifacts"
           mkdir -p "$ARTIFACTS_DIR"
-          find build/${{ inputs.preset }}/Core build/${{ inputs.preset }}/${{ inputs.game }} -path "$ARTIFACTS_DIR" -prune -o -type f \( -name "*.exe" -o -name "*.dll" -o -name "*.exe.debug" \) -exec cp -t "$ARTIFACTS_DIR" {} +
+          find build-release/Core build-release/${{ inputs.game }} -path "$ARTIFACTS_DIR" -prune -o -type f \( -name "*.exe" -o -name "*.dll" \) -exec cp -t "$ARTIFACTS_DIR" {} +
 
-      - name: Upload ${{ inputs.game }} ${{ inputs.preset }} Artifact
+      - name: Upload ${{ inputs.game }} Release Artifact
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: ${{ inputs.game }}-${{ inputs.preset }}
-          path: build/${{ inputs.preset }}/${{ inputs.game }}/artifacts
+          name: ${{ inputs.game }}-release-clean
+          path: build-release/${{ inputs.game }}/artifacts
           retention-days: 30
           if-no-files-found: error
