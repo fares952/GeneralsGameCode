@@ -1,9 +1,5 @@
 name: Build MinGW-w64
 
-# WARNING: Do not declare permissions in this reusable workflow.
-# Declare the required permissions in each calling job:
-#   contents: read - required for all builds.
-
 on:
   workflow_call:
     inputs:
@@ -22,40 +18,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      MINGW_PACKAGES: mingw-w64 cmake
+      MINGW_PACKAGES: mingw-w64 cmake ninja-build ccache
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Get MinGW-w64 Package Cache Key
-        id: apt-key
-        # Use only the date of the runner image version, because the rest differs between runners of the same image.
-        run: echo "key=mingw-apt-v1-${ImageOS}-${ImageVersion%%.*}-${MINGW_PACKAGES// /-}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache MinGW-w64 Packages
-        id: cache-apt
-        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-        with:
-          path: ~/apt-debs
-          key: ${{ steps.apt-key.outputs.key }}
-
-      - name: Install MinGW-w64 Toolchain
-        timeout-minutes: 15
+      - name: Install MinGW-w64 and CMake
         run: |
-          # Download from the Ubuntu mirrors only when the packages are not cached, because the mirrors are sometimes very slow.
-          APT_OPTS="-o Acquire::Retries=3 -o Acquire::http::Timeout=60"
-          if [ "${{ steps.cache-apt.outputs.cache-hit }}" != "true" ]; then
-            sudo apt-get clean
-            sudo apt-get $APT_OPTS update
-            sudo apt-get $APT_OPTS install -y --download-only $MINGW_PACKAGES
-            mkdir -p ~/apt-debs
-            cp /var/cache/apt/archives/*.deb ~/apt-debs/
-          fi
-          if ! sudo dpkg -i ~/apt-debs/*.deb; then
-            # The cached packages do not fit this runner, so let apt fix the installation from the mirrors.
-            sudo apt-get $APT_OPTS update
-            sudo apt-get $APT_OPTS install -y -f
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $MINGW_PACKAGES
 
       - name: Cache CMake Dependencies
         id: cache-cmake-deps
@@ -67,6 +38,7 @@ jobs:
       - name: Configure ${{ inputs.game }} with CMake (${{ inputs.preset }})
         run: |
           cmake --preset ${{ inputs.preset }} \
+            -DCMAKE_BUILD_TYPE=Release \
             -DRTS_BUILD_ZEROHOUR=${{ inputs.game == 'GeneralsMD' && 'ON' || 'OFF' }} \
             -DRTS_BUILD_GENERALS=${{ inputs.game == 'Generals' && 'ON' || 'OFF' }} \
             -DRTS_BUILD_CORE_TOOLS=OFF \
@@ -77,7 +49,7 @@ jobs:
             -DRTS_BUILD_ZEROHOUR_EXTRAS=OFF
 
       - name: Build ${{ inputs.game }} (${{ inputs.preset }})
-        run: cmake --build build/${{ inputs.preset }} --target ${{ inputs.game == 'Generals' && 'g_generals' || 'z_generals' }} -j$(nproc)
+        run: cmake --build build/${{ inputs.preset }} --config Release --target ${{ inputs.game == 'Generals' && 'g_generals' || 'z_generals' }} -j$(nproc)
 
       - name: Collect ${{ inputs.game }} Artifacts
         run: |
