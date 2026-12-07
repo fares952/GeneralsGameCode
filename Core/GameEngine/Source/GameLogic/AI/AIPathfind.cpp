@@ -2156,6 +2156,13 @@ Path *Pathfinder::getAircraftPath( const Object *obj, const Coord3D *to )
  * Process some path requests in the pathfind queue.
  */
 //DECLARE_PERF_TIMER(processPathfindQueue)
+
+// Hard upper bound on how many queued requests are serviced in one logic frame, on top of the
+// existing PATHFIND_CELLS_PER_FRAME cell budget. A path found with very few cells still costs
+// setup/zone/optimize work, so a crowd of cheap requests could otherwise stall a frame.
+// Depends only on queue state (FIFO order, fixed constant), so every LAN peer behaves identically.
+static const Int MAX_PATHFIND_REQUESTS_PER_FRAME = 25;
+
 void Pathfinder::processPathfindQueue()
 {
 	//USE_PERF_TIMER(processPathfindQueue)
@@ -2193,6 +2200,7 @@ void Pathfinder::processPathfindQueue()
 	m_cumulativeCellsAllocated = 0;	// Number of pathfind cells examined.
 	Int pathsFound = 0;
 	while (m_cumulativeCellsAllocated < PATHFIND_CELLS_PER_FRAME &&
+		pathsFound < MAX_PATHFIND_REQUESTS_PER_FRAME &&
 		m_queuePRTail!=m_queuePRHead) {
 		Object *obj = TheGameLogic->findObjectByID(m_queuedPathfindRequests[m_queuePRHead]);
 		m_queuedPathfindRequests[m_queuePRHead] = INVALID_ID;
