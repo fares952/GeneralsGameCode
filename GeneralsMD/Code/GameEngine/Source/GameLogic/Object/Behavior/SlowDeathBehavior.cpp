@@ -55,6 +55,18 @@ const Real BEGIN_MIDPOINT_RATIO = 0.35f;
 const Real END_MIDPOINT_RATIO = 0.65f;
 
 //-------------------------------------------------------------------------------------------------
+// Deterministic cap on simultaneously active slow deaths (corpses, hulks, flung debris objects).
+// The counter only changes in beginSlowDeath / ~SlowDeathBehavior / loadPostProcess, all of which
+// run identically on every peer, so the decisions below are identical across the LAN.
+//  - Above SOFT: new deaths and already running ones play at 1/4 of the remaining time.
+//  - Above HARD: new deaths with no gameplay effects are removed immediately.
+// Landed (post-bounce) flung objects are cleared after at most 1 second while above SOFT.
+static const Int SLOWDEATH_SOFT_CAP = 60;
+static const Int SLOWDEATH_HARD_CAP = 150;
+static const Real SLOWDEATH_OVERLOAD_SCALE = 0.25f;
+static Int s_activeSlowDeaths = 0;
+
+//-------------------------------------------------------------------------------------------------
 SlowDeathBehaviorModuleData::SlowDeathBehaviorModuleData()
 {
 	m_sinkRate = 0;
@@ -169,6 +181,8 @@ SlowDeathBehavior::SlowDeathBehavior( Thing *thing, const ModuleData* moduleData
 //-------------------------------------------------------------------------------------------------
 SlowDeathBehavior::~SlowDeathBehavior()
 {
+	if ((m_flags & (1<<SLOW_DEATH_ACTIVATED)) != 0 && s_activeSlowDeaths > 0)
+		--s_activeSlowDeaths;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -233,6 +247,15 @@ void SlowDeathBehavior::beginSlowDeath(const DamageInfo *damageInfo)
 		// Ask game detail manager if we need to speedup all deaths to improve performance
 		Real timeScale = TheGameLODManager->getSlowDeathScale();
 		m_acceleratedTimeScale = 1.0f;	// assume normal death speed.
+
+		// Too many corpses/debris alive: speed this one up, or drop it outright if it has no effects.
+		if (s_activeSlowDeaths >= SLOWDEATH_SOFT_CAP && !d->hasNonLodEffects())
+		{
+			if (s_activeSlowDeaths >= SLOWDEATH_HARD_CAP)
+				timeScale = 0.0f;
+			else if (timeScale > SLOWDEATH_OVERLOAD_SCALE)
+				timeScale = SLOWDEATH_OVERLOAD_SCALE;
+		}
 
 		if (timeScale == 0.0f && !d->hasNonLodEffects())
 		{
@@ -322,6 +345,7 @@ void SlowDeathBehavior::beginSlowDeath(const DamageInfo *damageInfo)
 		m_midpointFrame += now;
 
 		m_flags |= (1<<SLOW_DEATH_ACTIVATED);
+		++s_activeSlowDeaths;
 
 		doPhaseStuff(SDPHASE_INITIAL);
 
@@ -404,6 +428,22 @@ UpdateSleepTime SlowDeathBehavior::update()
 
 	UnsignedInt now = TheGameLogic->getFrame();
 
+	// Overloaded: compress the remaining time of this death once (integer math, fully deterministic).
+	if (s_activeSlowDeaths > SLOWDEATH_SOFT_CAP && m_acceleratedTimeScale > SLOWDEATH_OVERLOAD_SCALE && !d->hasNonLodEffects())
+	{
+		if (m_sinkFrame > now)			m_sinkFrame = now + ((m_sinkFrame - now) >> 2);
+		if (m_midpointFrame > now)	m_midpointFrame = now + ((m_midpointFrame - now) >> 2);
+		if (m_destructionFrame > now)	m_destructionFrame = now + ((m_destructionFrame - now) >> 2);
+		m_acceleratedTimeScale = SLOWDEATH_OVERLOAD_SCALE;
+	}
+
+	// Overloaded: a flung object that has already landed does not need to linger.
+	if (s_activeSlowDeaths > SLOWDEATH_SOFT_CAP && (m_flags & (1<<BOUNCED)) != 0 && !d->hasNonLodEffects())
+	{
+		const UnsignedInt latest = now + LOGICFRAMES_PER_SECOND;
+		if (m_destructionFrame > latest)
+			m_destructionFrame = latest;
+	}
 
 	if ((m_flags & (1<<FLUNG_INTO_AIR)) != 0)
 	{
@@ -575,5 +615,9 @@ void SlowDeathBehavior::loadPostProcess()
 
 	// extend base class
 	UpdateModule::loadPostProcess();
+
+	// keep the active slow death counter consistent with the loaded state
+	if ((m_flags & (1<<SLOW_DEATH_ACTIVATED)) != 0)
+		++s_activeSlowDeaths;
 
 }
