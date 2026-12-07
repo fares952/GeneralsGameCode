@@ -791,6 +791,27 @@ static LONG WINAPI UnHandledExceptionFilter( struct _EXCEPTION_POINTERS* e_info 
 	return EXCEPTION_EXECUTE_HANDLER;
 }
 
+// ApplyProcessPerformanceTuning ==============================================
+/** Raises process priority and keeps the game off core 0 (where the OS handles most interrupts).
+	* Pure scheduler hints: no effect on game logic, so no impact on LAN determinism. */
+//=============================================================================
+static void ApplyProcessPerformanceTuning()
+{
+	HANDLE process = GetCurrentProcess();
+	SetPriorityClass(process, HIGH_PRIORITY_CLASS);
+
+	// Cores 1, 2 and 3. Only applied if the machine really has (and allows) all of them,
+	// so a 2-core PC is never left with an empty/invalid affinity mask.
+	const DWORD_PTR wantedMask = 0x0E;
+	DWORD_PTR processMask = 0;
+	DWORD_PTR systemMask = 0;
+	if (GetProcessAffinityMask(process, &processMask, &systemMask))
+	{
+		if ((systemMask & wantedMask) == wantedMask && (processMask & wantedMask) == wantedMask)
+			SetProcessAffinityMask(process, wantedMask);
+	}
+}
+
 // WinMain ====================================================================
 /** Application entry point */
 //=============================================================================
@@ -798,6 +819,8 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
                       LPSTR lpCmdLine, Int nCmdShow )
 {
 	Int exitcode = 1;
+
+	ApplyProcessPerformanceTuning();
 
 #ifdef RTS_PROFILE_LEGACY
   Profile::StartRange("init");
