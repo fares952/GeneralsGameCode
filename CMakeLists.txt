@@ -48,6 +48,13 @@ include(FetchContent)
 # MinGW-w64 specific configuration
 if(MINGW)
     include(cmake/mingw.cmake)
+
+    # Non-Debug Haswell tuning (Core i5-4460). Same flags for every build and no -ffast-math, so
+    # floating point results stay bit-identical between LAN peers running this same exe.
+    # -ffp-contract=off keeps GCC from fusing a*b+c into FMA (different rounding than non-FMA code).
+    add_compile_options(
+        "$<$<NOT:$<CONFIG:Debug>>:-O3;-DNDEBUG;-march=haswell;-mtune=haswell;-fno-math-errno;-fno-trapping-math;-ffp-contract=off>"
+    )
 endif()
 
 # Find/Add build dependencies and stubs shared by all projects
