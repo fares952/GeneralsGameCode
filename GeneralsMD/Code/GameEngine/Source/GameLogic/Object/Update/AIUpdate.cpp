@@ -73,6 +73,40 @@
 
 #define SLEEPY_AI
 
+//-------------------------------------------------------------------------------------------------
+// Deterministic path-request time-slicing.
+// Caps how many units may enter the pathfind queue in a single logic frame. The counter is keyed on
+// the logic frame and is consumed in the (network-identical) module update order, and the deferral
+// delay is derived only from the ObjectID, so every LAN peer makes exactly the same decisions.
+// No randomness, no threads, no wall-clock time. Safe paths (fleeing) are never throttled.
+namespace
+{
+	const UnsignedInt MAX_PATH_QUEUE_PER_FRAME = 25;	// tuning knob; compile-time, identical on all peers
+	UnsignedInt s_pathBudgetFrame = 0xFFFFFFFFu;
+	UnsignedInt s_pathBudgetUsed = 0;
+
+	/// Returns TRUE and consumes one slot if this frame still has budget.
+	inline Bool pathQueueBudgetTake()
+	{
+		const UnsignedInt frame = TheGameLogic->getFrame();
+		if (frame != s_pathBudgetFrame)
+		{
+			s_pathBudgetFrame = frame;
+			s_pathBudgetUsed = 0;
+		}
+		if (s_pathBudgetUsed >= MAX_PATH_QUEUE_PER_FRAME)
+			return FALSE;
+		++s_pathBudgetUsed;
+		return TRUE;
+	}
+
+	/// Deterministic 1..4 frame spread so deferred units do not all retry on the same frame.
+	inline Int pathQueueSpreadFrames(ObjectID id)
+	{
+		return 1 + (Int)(id & 3);
+	}
+}
+
 
 //-------------------------------------------------------------------------------------------------
 AIUpdateModuleData::AIUpdateModuleData()
@@ -512,6 +546,11 @@ void AIUpdateInterface::requestPath( Coord3D *destination, Bool isFinalGoal )
 		}
 		return;
 	}
+	if (!pathQueueBudgetTake()) {
+		// Frame budget exhausted: retry in a few frames (deterministic spread by ObjectID).
+		setQueueForPathTime(pathQueueSpreadFrames(getObject()->getID()));
+		return;
+	}
 	TheAI->pathfinder()->queueForPath(getObject()->getID());
 
 }
@@ -536,6 +575,10 @@ void AIUpdateInterface::requestAttackPath( ObjectID victimID, const Coord3D* vic
 		setLocomotorGoalNone();
 		return;
 	}
+	if (!pathQueueBudgetTake()) {
+		setQueueForPathTime(pathQueueSpreadFrames(getObject()->getID()));
+		return;
+	}
 	TheAI->pathfinder()->queueForPath(getObject()->getID());
 }
 
@@ -557,6 +600,10 @@ void AIUpdateInterface::requestApproachPath( Coord3D *destination )
 		/* Requesting path very quickly.  Can cause a spin. */
 		//DEBUG_LOG(("%d Pathfind - repathing in less than 3 frames.  Waiting 2 second",TheGameLogic->getFrame()));
 		setQueueForPathTime(2*LOGICFRAMES_PER_SECOND);
+		return;
+	}
+	if (!pathQueueBudgetTake()) {
+		setQueueForPathTime(pathQueueSpreadFrames(getObject()->getID()));
 		return;
 	}
 	TheAI->pathfinder()->queueForPath(getObject()->getID());
@@ -1070,8 +1117,18 @@ UpdateSleepTime AIUpdateInterface::update()
 	{
 		if (now >= m_queueForPathFrame)
 		{
-			TheAI->pathfinder()->queueForPath(getObject()->getID());
-			setQueueForPathTime(0);
+			if (pathQueueBudgetTake())
+			{
+				TheAI->pathfinder()->queueForPath(getObject()->getID());
+				setQueueForPathTime(0);
+			}
+			else
+			{
+				// Over this frame's budget: retry next frame (no starvation, queue order stays stable).
+				setQueueForPathTime(1);
+				if (subMachineSleep > UPDATE_SLEEP(1))
+					subMachineSleep = UPDATE_SLEEP(1);
+			}
 		}
 		else
 		{
